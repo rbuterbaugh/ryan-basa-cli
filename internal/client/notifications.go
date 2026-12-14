@@ -36,6 +36,20 @@ type Notification struct {
 	Read      bool    `json:"read"`
 	ReadAt    *string `json:"read_at"`
 	CreatedAt *string `json:"created_at"`
+
+	// The record the notification is about (web a3d045df9). Sent only when
+	// the caller can open that record, and absent otherwise, never null: a
+	// notification outlives the access to what it is about.
+	Subject *NotificationSubject `json:"subject"`
+}
+
+// NotificationSubject names a record the way its own endpoint takes it.
+type NotificationSubject struct {
+	// "deal", "contract" or "project" today; an open set.
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	// The team to request it under.
+	Team int64 `json:"team"`
 }
 
 type NotificationPage struct {

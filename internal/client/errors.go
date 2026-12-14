@@ -75,13 +75,13 @@ func (c *Client) statusError(status int, header http.Header, body []byte) error 
 		// rest ("(and 1 more error)"). With more than one, every message is
 		// shown, one a line, so each names the flag to fix.
 		if msgs := fieldErrors(body); len(msgs) > 1 {
-			return fail.Usage(strings.Join(msgs, "\n"))
+			return fail.Because(fail.CodeUsage, strings.Join(msgs, "\n"), "", fail.ErrInvalid)
 		}
 		msg, _ := apiMessage(body)
 		if msg == "" {
 			msg = "The request was rejected as invalid."
 		}
-		return fail.Usage(msg)
+		return fail.Because(fail.CodeUsage, msg, "", fail.ErrInvalid)
 
 	case http.StatusPreconditionFailed:
 		// A write's If-Match was stale: the record changed since it was read,
@@ -94,7 +94,8 @@ func (c *Client) statusError(status int, header http.Header, body []byte) error 
 		return fail.StaleVersion(msg, hint)
 
 	case http.StatusPreconditionRequired:
-		// Every write this CLI sends carries If-Match, so a 428 means basa
+		// basa sends If-Match on every write that depends on a read, and
+		// none on the rest (a tag set), so a 428 means basa
 		// built the request wrong. Nothing the operator typed can fix it.
 		return fail.UsageHint(
 			"The server refused the edit because basa sent no version with it (428).",

@@ -254,6 +254,10 @@ var ErrTeamDisabled = errors.New("team disabled")
 // method, which for a write means a server from before that write.
 var ErrNotOffered = errors.New("not offered")
 
+// ErrInvalid is the cause of a 422: the server named what in the request it
+// refused. Its message is the server's; a command may add where to look.
+var ErrInvalid = errors.New("invalid")
+
 // Because is an error with a sentinel cause, so the command that sent the
 // request can tell it apart with errors.Is and say what to do in its terms.
 func Because(code int, msg, hint string, cause error) *Error {
