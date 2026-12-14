@@ -35,6 +35,11 @@ type tagSetServer struct {
 	requests []string
 	ifMatch  string // what the PUT carried; "" when none
 	sent     string
+
+	// goneAfterPut: the contact leaves the team as the PUT arrives, so the
+	// PUT and every read after it are 404s.
+	goneAfterPut bool
+	gone         bool
 }
 
 func (s *tagSetServer) handler(w http.ResponseWriter, r *http.Request) {
@@ -44,13 +49,16 @@ func (s *tagSetServer) handler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/api/v1/me"):
 		_, _ = w.Write([]byte(meWith("Acme Agency")))
-	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/teams/7/contacts/"+anaID:
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/teams/7/contacts/"+anaID && !s.gone:
 		w.Header().Set("ETag", `"v1"`)
 		_, _ = w.Write([]byte(s.readBody))
 	case r.Method == http.MethodPut && r.URL.Path == "/api/v1/teams/7/contacts/"+anaID+"/tags":
 		raw, _ := io.ReadAll(r.Body)
 		s.sent = string(raw)
 		s.ifMatch = r.Header.Get("If-Match")
+		if s.goneAfterPut {
+			s.gone = true
+		}
 		w.WriteHeader(s.putStatus)
 		_, _ = w.Write([]byte(s.putBody))
 	default:
@@ -321,5 +329,39 @@ func TestContactsTagsRefusedForTheRole(t *testing.T) {
 		"Managing the team's tags decides it. Ask an admin of Acme Agency if you need to.\n"
 	if stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+// A 404 on the PUT is either a server without it or a contact that left the
+// team since the read. basa reads again to tell them apart.
+func TestContactsTagsOfAContactRemovedWhileSaving(t *testing.T) {
+	s := &tagSetServer{putStatus: http.StatusNotFound, putBody: `{"message":"Not found."}`, goneAfterPut: true}
+	h := tagSetHarness(t, s)
+
+	_, stderr, code := h.run("contacts", "tags", anaID, "--add", "z1", "--env", "local")
+
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+	want := "Acme Agency has no contact " + anaID + " any more: it was removed while basa was saving its tags.\n" +
+		"basa contacts list --search <name> finds a contact's id.\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+// The server refuses a repeated id and names it by position; basa sends each
+// once.
+func TestContactsTagsSetSendsEachIDOnce(t *testing.T) {
+	s := &tagSetServer{putStatus: http.StatusOK, putBody: anaRetaggedBody}
+	h := tagSetHarness(t, s)
+
+	_, stderr, code := h.run("contacts", "tags", anaID, "--set", "z1,k3Xq9", "--set", "z1", "--env", "local")
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr:\n%s", code, stderr)
+	}
+	if want := `{"tags":["z1","k3Xq9"]}`; s.sent != want {
+		t.Errorf("body = %s, want %s", s.sent, want)
 	}
 }

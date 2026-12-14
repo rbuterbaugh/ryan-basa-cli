@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Basa-Futura/basa-cli/internal/client"
 	"github.com/Basa-Futura/basa-cli/internal/fail"
 )
 
@@ -95,7 +96,7 @@ func tagChangeFrom(cmd *cobra.Command, add, remove, set []string, clear bool) (t
 	if whole {
 		ids := []string{}
 		if !clear {
-			ids = set
+			ids = unique(set)
 		}
 		return tagChange{replace: true, set: ids}, nil
 	}
@@ -182,7 +183,7 @@ func runContactsTags(ctx context.Context, deps *Deps, id string, change tagChang
 	if deps.Out.JSON {
 		raw, err := c.SetContactTagsRaw(ctx, team.ID, id, version, wanted)
 		if err != nil {
-			return tagSetError(err, env, envWasNamed(deps), team.Name, id)
+			return tagSetError(goneOrNotOffered(ctx, c, team.ID, err, id), env, envWasNamed(deps), team.Name, id)
 		}
 		deps.Out.Notice("Saved.")
 		return deps.Out.Data(raw, nil)
@@ -190,13 +191,25 @@ func runContactsTags(ctx context.Context, deps *Deps, id string, change tagChang
 
 	saved, err := c.SetContactTags(ctx, team.ID, id, version, wanted)
 	if err != nil {
-		return tagSetError(err, env, envWasNamed(deps), team.Name, id)
+		return tagSetError(goneOrNotOffered(ctx, c, team.ID, err, id), env, envWasNamed(deps), team.Name, id)
 	}
 
 	deps.Out.Notice("Saved.")
 	return deps.Out.Data(nil, func(io.Writer) error {
 		return deps.Out.Record(contactRecord(env, team, saved))
 	})
+}
+
+// unique keeps the first of each id, in order. The server refuses a repeat
+// and names it by its position in the list basa built.
+func unique(ids []string) []string {
+	out := []string{}
+	for _, id := range ids {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func sameMembers(a, b []string) bool {
@@ -211,6 +224,24 @@ func sameMembers(a, b []string) bool {
 	return true
 }
 
+// errContactGone marks a 404 on the PUT for a contact that has left the team
+// since basa read it.
+var errContactGone = errors.New("contact gone")
+
+// goneOrNotOffered tells apart the two things a 404 on the PUT can mean, by
+// reading the contact again: gone now, it left the team while basa was
+// saving; still there, the server has no such route. Any other error, or a
+// read that fails some other way, is left as it was.
+func goneOrNotOffered(ctx context.Context, c *client.Client, teamID int64, err error, id string) error {
+	if fail.CodeOf(err) != fail.CodeNotFound {
+		return err
+	}
+	if _, rerr := c.Contact(ctx, teamID, id); fail.CodeOf(rerr) == fail.CodeNotFound {
+		return errContactGone
+	}
+	return err
+}
+
 func tagsNotOffered(env string) error {
 	return fail.UsageHint(
 		fmt.Sprintf("The %s environment does not offer setting a contact's tags yet.", env),
@@ -218,10 +249,17 @@ func tagsNotOffered(env string) error {
 	)
 }
 
-// tagSetError words the refusals of the PUT. The contact was read a moment
-// before, so a 404 is the route missing rather than the contact.
+// tagSetError words the refusals of the PUT. A 404 has been told apart by
+// goneOrNotOffered: what is left is the route missing.
 func tagSetError(err error, env string, named bool, team, id string) error {
 	switch {
+	case errors.Is(err, errContactGone):
+		return &fail.Error{
+			Code: fail.CodeNotFound,
+			Msg:  fmt.Sprintf("%s has no contact %s any more: it was removed while basa was saving its tags.", team, id),
+			Hint: "basa contacts list --search <name> finds a contact's id.",
+		}
+
 	case errors.Is(err, fail.ErrNotOffered), fail.CodeOf(err) == fail.CodeNotFound:
 		return tagsNotOffered(env)
 
